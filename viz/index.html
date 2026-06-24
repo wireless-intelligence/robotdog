@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Go2 Robot Motion Browser</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a0f; overflow: hidden; font-family: 'Segoe UI', 'Inter', system-ui, sans-serif; color: #ccc; }
+  #canvas-container { display: block; width: 100vw; height: 100vh; }
+
+  /* Top-left eyebrow */
+  .eyebrow {
+    position: fixed; top: 16px; left: 20px; z-index: 10;
+    font-family: 'SF Mono', 'Cascadia Code', monospace;
+    font-size: 10.5px; letter-spacing: .22em; color: #ff8a4c; text-transform: uppercase;
+    user-select: none;
+  }
+  .eyebrow h1 {
+    font-family: 'Segoe UI', system-ui, sans-serif; font-size: 26px; font-weight: 700;
+    background: linear-gradient(135deg,#ff8a4c,#7c5cff 60%,#3ecf8e);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text; letter-spacing: -0.02em; margin: 12px 0 2px; line-height: 1.1;
+  }
+  .eyebrow .subtitle {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    font-size: 12px; color: #888; letter-spacing: .08em;
+    -webkit-text-fill-color: #888;
+  }
+
+  /* Top-right HUD chips */
+  .hud-top-right {
+    position: fixed; top: 16px; right: 20px; z-index: 10;
+    display: flex; gap: 8px; align-items: flex-start;
+  }
+  .hud-chip {
+    background: rgba(20,20,31,.78); backdrop-filter: blur(10px);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 8px; padding: 6px 14px;
+    font-size: 11px; font-family: 'SF Mono', monospace; color: #aaa;
+    white-space: nowrap;
+  }
+  .hud-chip span { color: #3ecf8e; }
+
+  /* Center-top action buttons */
+  .action-bar {
+    position: fixed; top: 90px; left: 50%; transform: translateX(-50%); z-index: 10;
+    display: flex; gap: 12px;
+  }
+  .btn-big {
+    padding: 10px 28px; border: none; border-radius: 10px;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+    background: linear-gradient(135deg,#ff6a2c,#7c5cff); color: #fff;
+    box-shadow: 0 4px 20px rgba(124,92,255,.3);
+    transition: transform .15s, box-shadow .15s;
+    letter-spacing: .03em;
+  }
+  .btn-big:hover { transform: translateY(-2px); box-shadow: 0 6px 28px rgba(124,92,255,.45); }
+  .btn-big:active { transform: translateY(0); }
+
+  /* Bottom scrollable button rows */
+  .button-panel {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+    padding: 12px 16px 14px;
+    background: rgba(10,10,15,.75); backdrop-filter: blur(12px);
+    border-top: 1px solid rgba(255,255,255,.06);
+  }
+  .button-row {
+    display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 6px;
+    scrollbar-width: thin; scrollbar-color: #3a3a4a transparent;
+  }
+  .button-row::-webkit-scrollbar { height: 3px; }
+  .button-row::-webkit-scrollbar-thumb { background: #3a3a4a; border-radius: 4px; }
+  .button-row + .button-row { margin-top: 4px; }
+  .row-label {
+    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .15em; color: #555; align-self: center;
+    min-width: 90px; flex-shrink: 0;
+  }
+  .btn-motion {
+    border: 1px solid rgba(255,255,255,.08); border-radius: 6px;
+    padding: 6px 14px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+    background: rgba(30,30,45,.6); color: #bbb; white-space: nowrap;
+    transition: background .12s, color .12s, border .12s;
+    flex-shrink: 0;
+  }
+  .btn-motion:hover { background: rgba(60,60,90,.7); color: #fff; border-color: rgba(255,255,255,.15); }
+  .btn-motion.active { background: rgba(124,92,255,.35); color: #fff; border-color: #7c5cff; }
+  .btn-motion.basic { border-left: 2px solid #3ecf8e44; }
+  .btn-motion.high { border-left: 2px solid #7c5cff66; padding: 7px 16px; font-size: 12px; }
+  .btn-motion.extreme {
+    border-left: 3px solid #ff6a2c; padding: 8px 18px; font-size: 12.5px; font-weight: 600;
+    background: rgba(124,92,255,.15);
+    background-image: linear-gradient(135deg, rgba(255,106,44,.08), rgba(124,92,255,.12));
+  }
+  .btn-motion.extreme:hover { background: rgba(124,92,255,.3); }
+
+  /* Bottom-right brand */
+  .brand {
+    position: fixed; bottom: 80px; right: 20px; z-index: 9;
+    font-size: 10px; color: #444; text-align: right; line-height: 1.4;
+    font-family: 'SF Mono', monospace;
+  }
+  .brand strong { color: #666; }
+</style>
+</head>
+<body>
+
+<div class="eyebrow">
+  GO2 · BROWSER VIZ
+  <h1>Go2 · Robot Motion · Browser</h1>
+  <div class="subtitle">25 motions playable · no MuJoCo · pure Three.js</div>
+</div>
+
+<div class="hud-top-right">
+  <div class="hud-chip">FPS <span id="fps-display">60</span></div>
+  <div class="hud-chip">MOTION <span id="motion-display">stand</span></div>
+  <div class="hud-chip">Q <span id="queue-display">0</span></div>
+</div>
+
+<div class="action-bar">
+  <button class="btn-big" onclick="playExtreme5()">▶ PLAY EXTREME 5</button>
+  <button class="btn-big" onclick="playAll25()">▶ PLAY ALL 25</button>
+</div>
+
+<div class="button-panel">
+  <!-- BASIC row -->
+  <div class="button-row" id="row-basic">
+    <span class="row-label">BASIC</span>
+  </div>
+  <!-- HIGH-DIFF row -->
+  <div class="button-row" id="row-high">
+    <span class="row-label">HIGH-DIFF</span>
+  </div>
+  <!-- EXTREME row -->
+  <div class="button-row" id="row-extreme">
+    <span class="row-label">EXTREME</span>
+  </div>
+</div>
+
+<div class="brand">Go2 browser viz · single HTML · Three.js + real meshes</div>
+
+<div id="loading-overlay" style="position:fixed;top:0;left:0;width:100%;height:100%;background:#0a0a0f;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:'SF Mono','Cascadia Code',monospace;">
+  <div style="font-size:20px;font-weight:600;margin-bottom:12px;color:#ff8a4c;">Loading Go2 model...</div>
+  <div id="load-progress" style="font-size:14px;color:#888;">(0/16)</div>
+  <div style="margin-top:24px;font-size:11px;color:#555;">loading meshes via OBJLoader</div>
+</div>
+
+<div id="canvas-container"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+
+// ──────────────────────────────────────────────
+// Constants
+// ──────────────────────────────────────────────
+const STAND = [0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8];
+const CROUCH = [0,1.22,-2.44, 0,1.22,-2.44, 0,1.22,-2.44, 0,1.22,-2.44];
+
+// ──────────────────────────────────────────────
+// MOTION DATA — 25+ motions transcribed
+// ──────────────────────────────────────────────
+const MOTIONS = {
+  stand: [
+    { pose: STAND, dur: 2.0 }
+  ],
+  sit: [
+    { pose: CROUCH, dur: 1.5 }
+  ],
+  bow: [
+    { pose: [0,1.6,-2.5, 0,1.6,-2.5, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.6 },
+    { pose: STAND, dur: 0.6 }
+  ],
+  wave_left: [
+    { pose: [0,0.9,-1.8, 0.3,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.3 },
+    { pose: [0,0.9,-1.8, 0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0.0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0.0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0.0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  wave_right: [
+    { pose: [-0.3,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.3 },
+    { pose: [-0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.6,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.4,-0.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  trot: [
+    { pose: [0,0.3,-0.6, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.3,-0.6], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.3,-0.6, 0,0.3,-0.6, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,0.3,-0.6, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.3,-0.6], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.3,-0.6, 0,0.3,-0.6, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.15 }
+  ],
+  jump: [
+    { pose: CROUCH, dur: 0.3 },
+    { pose: [0,0.05,-0.15, 0,0.05,-0.15, 0,0.05,-0.15, 0,0.05,-0.15], dur: 0.12 },
+    { pose: [0,1.2,-2.2, 0,1.2,-2.2, 0,1.2,-2.2, 0,1.2,-2.2], dur: 0.25 },
+    { pose: CROUCH, dur: 0.2 },
+    { pose: STAND, dur: 1.0 }
+  ],
+  shimmy: [
+    { pose: [0.5,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, 0,0.9,-1.8], dur: 0.1 },
+    { pose: [0,0.9,-1.8, -0.5,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.1 },
+    { pose: [0.5,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, 0,0.9,-1.8], dur: 0.1 },
+    { pose: [0,0.9,-1.8, -0.5,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.1 },
+    { pose: [0.5,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, 0,0.9,-1.8], dur: 0.1 },
+    { pose: [0,0.9,-1.8, -0.5,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.1 },
+    { pose: [0.5,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, 0,0.9,-1.8], dur: 0.1 },
+    { pose: [0,0.9,-1.8, -0.5,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.1 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  twist: [
+    { pose: [0.4,0.9,-1.8, -0.4,0.9,-1.8, -0.4,0.9,-1.8, 0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.4,0.9,-1.8, 0.4,0.9,-1.8, 0.4,0.9,-1.8, -0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [0.4,0.9,-1.8, -0.4,0.9,-1.8, -0.4,0.9,-1.8, 0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.4,0.9,-1.8, 0.4,0.9,-1.8, 0.4,0.9,-1.8, -0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [0.4,0.9,-1.8, -0.4,0.9,-1.8, -0.4,0.9,-1.8, 0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.4,0.9,-1.8, 0.4,0.9,-1.8, 0.4,0.9,-1.8, -0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [0.4,0.9,-1.8, -0.4,0.9,-1.8, -0.4,0.9,-1.8, 0.4,0.9,-1.8], dur: 0.15 },
+    { pose: [-0.4,0.9,-1.8, 0.4,0.9,-1.8, 0.4,0.9,-1.8, -0.4,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  play_dead: [
+    { pose: CROUCH, dur: 0.4 },
+    { pose: [0.3,0.5,-1.0, 0,1.22,-2.44, 0.3,1.22,-2.44, -0.3,1.22,-2.44], dur: 0.5 },
+    { pose: [0.3,0.5,-1.0, 0,1.22,-2.44, 0.3,1.22,-2.44, -0.3,1.22,-2.44], dur: 1.0 },
+    { pose: STAND, dur: 0.7 }
+  ],
+  spin: [
+    { pose: [0.424,0.9,-1.8, -0.424,0.9,-1.8, -0.424,0.9,-1.8, 0.424,0.9,-1.8], dur: 0.12 },
+    { pose: [0.6,0.9,-1.8, -0.6,0.9,-1.8, -0.6,0.9,-1.8, 0.6,0.9,-1.8], dur: 0.12 },
+    { pose: [0.424,0.9,-1.8, -0.424,0.9,-1.8, -0.424,0.9,-1.8, 0.424,0.9,-1.8], dur: 0.12 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.12 },
+    { pose: [-0.424,0.9,-1.8, 0.424,0.9,-1.8, 0.424,0.9,-1.8, -0.424,0.9,-1.8], dur: 0.12 },
+    { pose: [-0.6,0.9,-1.8, 0.6,0.9,-1.8, 0.6,0.9,-1.8, -0.6,0.9,-1.8], dur: 0.12 },
+    { pose: [-0.424,0.9,-1.8, 0.424,0.9,-1.8, 0.424,0.9,-1.8, -0.424,0.9,-1.8], dur: 0.12 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.12 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  stretch: [
+    { pose: [-0.3,-1.0, 0, -0.3,-1.0, 0, 1.8,-2.0, 0, 1.8,-2.0], dur: 0.8 },
+    { pose: STAND, dur: 0.8 }
+  ],
+  moonwalk: [
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.2,-0.8, 0,0.2,-0.8], dur: 0.25 },
+    { pose: STAND, dur: 0.25 },
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.2,-0.8, 0,0.2,-0.8], dur: 0.25 },
+    { pose: STAND, dur: 0.25 },
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.2,-0.8, 0,0.2,-0.8], dur: 0.25 },
+    { pose: STAND, dur: 0.25 },
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.2,-0.8, 0,0.2,-0.8], dur: 0.25 },
+    { pose: STAND, dur: 0.25 },
+    { pose: STAND, dur: 0.5 }
+  ],
+  wiggle: [
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8, 0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8, 0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8, 0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0.5,0.9,-1.8, -0.5,0.9,-1.8], dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, -0.5,0.9,-1.8, 0.5,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.3 }
+  ],
+  gallop: [
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.1125 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.1125 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.1125 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.1125 },
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.1125 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.1125 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.1125 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.1125 },
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.1125 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.1125 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.1125 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.1125 },
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.1125 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.1125 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.1125 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.1125 },
+    { pose: STAND, dur: 0.4 }
+  ],
+  high_jump: [
+    { pose: [0,1.55,-2.7, 0,1.55,-2.7, 0,1.55,-2.7, 0,1.55,-2.7], dur: 0.3 },
+    { pose: [0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0], dur: 0.1 },
+    { pose: [0,0.05,-0.15, 0,0.05,-0.15, 0,0.05,-0.15, 0,0.05,-0.15], dur: 0.1 },
+    { pose: [0,1.3,-2.4, 0,1.3,-2.4, 0,1.3,-2.4, 0,1.3,-2.4], dur: 0.3 },
+    { pose: [0,1.1,-2.1, 0,1.1,-2.1, 0,1.1,-2.1, 0,1.1,-2.1], dur: 0.25 },
+    { pose: STAND, dur: 0.6 }
+  ],
+  vault: [
+    { pose: [0,0.3,-0.7, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.3,-0.7], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.3,-0.7, 0,0.3,-0.7, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,1.4,-2.5, 0,1.4,-2.5, 0,1.4,-2.5, 0,1.4,-2.5], dur: 0.2 },
+    { pose: [0,0.1,-0.4, 0,0.1,-0.4, 0,0.1,-0.4, 0,0.1,-0.4], dur: 0.13 },
+    { pose: [0,1.4,-2.6, 0,1.4,-2.6, 0,0.4,-1.0, 0,0.4,-1.0], dur: 0.25 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,1.1,-2.0, 0,1.1,-2.0], dur: 0.3 },
+    { pose: STAND, dur: 0.4 }
+  ],
+  backflip: [
+    { pose: [0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6], dur: 0.3 },
+    { pose: [1.4,-2.5, 0, 1.4,-2.5, 0, 0.1,-0.3, 0, 0.1,-0.3], dur: 0.12 },
+    { pose: [0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65], dur: 0.35 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5], dur: 0.15 },
+    { pose: [0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0], dur: 0.3 },
+    { pose: STAND, dur: 0.7 }
+  ],
+  handstand: [
+    { pose: [0,0.3,-0.6, 0,0.9,-1.8, 0,0.9,-1.8, 0,0.3,-0.6], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,0.9,-1.8, 0,0.3,-0.6, 0,0.3,-0.6, 0,0.9,-1.8], dur: 0.15 },
+    { pose: STAND, dur: 0.15 },
+    { pose: [0,1.1,-2.0, 0,1.1,-2.0, 0,0.2,-0.4, 0,0.2,-0.4], dur: 0.4 },
+    { pose: [0,1.4,-2.5, 0,1.4,-2.5, 0,-0.15,0.0, 0,-0.15,0.0], dur: 0.5 },
+    { pose: [0,1.4,-2.5, 0,1.4,-2.5, 0,-0.15,0.0, 0,-0.15,0.0], dur: 0.6 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5], dur: 0.4 },
+    { pose: STAND, dur: 0.5 }
+  ],
+  side_roll_left: [
+    { pose: [ -0.4,1.3,-2.4, 0.4,1.3,-2.4, -0.4,1.3,-2.4, 0.4,1.3,-2.4], dur: 0.25 },
+    { pose: [ 0.4,0.4,-1.0, -0.4,0.4,-1.0, 0.4,0.4,-1.0, -0.4,0.4,-1.0], dur: 0.2 },
+    { pose: [0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0], dur: 0.25 },
+    { pose: STAND, dur: 0.5 }
+  ],
+  side_roll_right: [
+    { pose: [ -0.4,1.3,-2.4, 0.4,1.3,-2.4, -0.4,1.3,-2.4, 0.4,1.3,-2.4], dur: 0.25 },
+    { pose: [ -0.4,0.4,-1.0, 0.4,0.4,-1.0, -0.4,0.4,-1.0, 0.4,0.4,-1.0], dur: 0.2 },
+    { pose: [0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0, 0,1.0,-2.0], dur: 0.25 },
+    { pose: STAND, dur: 0.5 }
+  ],
+
+  // ── EXTREME 5 ──
+  continuous_backflip: [
+    // Flip 1
+    { pose: [0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6], dur: 0.25 },
+    { pose: [1.4,-2.5, 0, 1.4,-2.5, 0, 0.1,-0.3, 0, 0.1,-0.3], dur: 0.10 },
+    { pose: [0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65], dur: 0.30 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5], dur: 0.12 },
+    { pose: [0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0], dur: 0.20 },
+    // Flip 2
+    { pose: [0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6, 0,1.5,-2.6], dur: 0.25 },
+    { pose: [1.4,-2.5, 0, 1.4,-2.5, 0, 0.1,-0.3, 0, 0.1,-0.3], dur: 0.10 },
+    { pose: [0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65], dur: 0.30 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5, 0,0.7,-1.5], dur: 0.12 },
+    { pose: [0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0, 0,1.05,-2.0], dur: 0.20 },
+    // Recover
+    { pose: STAND, dur: 0.7 }
+  ],
+  spin_360_air: [
+    { pose: [0.5,1.3,-2.4, 0.5,1.3,-2.4, 0.5,1.3,-2.4, 0.5,1.3,-2.4], dur: 0.25 },
+    { pose: [-0.5,0.1,-0.3, -0.5,0.1,-0.3, -0.5,0.1,-0.3, -0.5,0.1,-0.3], dur: 0.13 },
+    { pose: [0.5,1.2,-2.3, 0.5,1.2,-2.3, 0.5,1.2,-2.3, 0.5,1.2,-2.3], dur: 0.10 },
+    { pose: [-0.5,1.2,-2.3, -0.5,1.2,-2.3, -0.5,1.2,-2.3, -0.5,1.2,-2.3], dur: 0.10 },
+    { pose: [0.5,1.2,-2.3, 0.5,1.2,-2.3, 0.5,1.2,-2.3, 0.5,1.2,-2.3], dur: 0.10 },
+    { pose: [-0.5,1.2,-2.3, -0.5,1.2,-2.3, -0.5,1.2,-2.3, -0.5,1.2,-2.3], dur: 0.10 },
+    { pose: [0,1.1,-2.0, 0,1.1,-2.0, 0,1.1,-2.0, 0,1.1,-2.0], dur: 0.30 },
+    { pose: STAND, dur: 0.5 }
+  ],
+  biped_walk: [
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0,0.5,-1.5, 0,0.5,-1.5], dur: 0.6 },
+    // Step 1 — lift RR
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0,0.0,-1.0, 0,0.5,-1.5], dur: 0.4 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, -0.3,-1.5, 0,0.5,-1.5], dur: 0.3 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0,0.5,-1.5], dur: 0.3 },
+    // Step 2 — lift RL
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0,0.0,-1.0], dur: 0.4 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, -0.3,-1.5], dur: 0.3 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0.5,-1.5], dur: 0.3 },
+    // Step 3 — lift RR
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0,0.0,-1.0, 0.5,-1.5], dur: 0.4 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, -0.3,-1.5, 0.5,-1.5], dur: 0.3 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0.5,-1.5], dur: 0.3 },
+    // Step 4 — lift RL
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0,0.0,-1.0], dur: 0.4 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, -0.3,-1.5], dur: 0.3 },
+    { pose: [0,0.0,-0.3, 0,0.0,-0.3, 0.5,-1.5, 0.5,-1.5], dur: 0.3 },
+    // Recover
+    { pose: STAND, dur: 0.8 }
+  ],
+  hurdle_jump: [
+    // 2 gallop strides (simplified)
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.0875 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.0875 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.0875 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.0875 },
+    { pose: [0,0.5,-1.3, 0,0.5,-1.3, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.0875 },
+    { pose: [0,1.0,-1.8, 0,1.0,-1.8, 0,0.5,-1.4, 0,0.5,-1.4], dur: 0.0875 },
+    { pose: [0,0.8,-1.6, 0,0.8,-1.6, 0,0.55,-2.2, 0,0.55,-2.2], dur: 0.0875 },
+    { pose: [0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4, 0,0.4,-1.4], dur: 0.0875 },
+    // Pre-leap squat
+    { pose: [0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65, 0,1.5,-2.65], dur: 0.18 },
+    // Mega push
+    { pose: [0,0.2,-0.2, 0,0.2,-0.2, 0,0.2,-0.2, 0,0.2,-0.2], dur: 0.12 },
+    // Pike
+    { pose: [0,1.5,-2.65, 0,1.5,-2.65, 0,0.2,-0.6, 0,0.2,-0.6], dur: 0.35 },
+    // Landing
+    { pose: [0,0.9,-1.8, 0,0.9,-1.8, 0,1.0,-2.0, 0,1.0,-2.0], dur: 0.35 },
+    // Recover
+    { pose: STAND, dur: 0.5 }
+  ],
+  stair_climb: [
+    // Step 1
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.9,-1.8, 0,0.9,-1.8], dur: 0.3 },
+    { pose: [0,1.2,-2.0, 0,1.2,-2.0, 0,1.3,-2.6, 0,1.3,-2.6], dur: 0.3 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    // Step 2
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    { pose: [0,1.2,-2.0, 0,1.2,-2.0, 0,1.3,-2.6, 0,1.3,-2.6], dur: 0.3 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    // Step 3
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    { pose: [0,1.2,-2.0, 0,1.2,-2.0, 0,1.3,-2.6, 0,1.3,-2.6], dur: 0.3 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    // Step 4
+    { pose: [0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    { pose: [0,1.2,-2.0, 0,1.2,-2.0, 0,1.3,-2.6, 0,1.3,-2.6], dur: 0.3 },
+    { pose: [0,0.7,-1.5, 0,0.7,-1.5, 0,0.5,-1.2, 0,0.5,-1.2], dur: 0.3 },
+    // Recover
+    { pose: STAND, dur: 0.5 }
+  ]
+};
+
+// ──────────────────────────────────────────────
+// MOTION ORDER for "Play All"
+// ──────────────────────────────────────────────
+const MOTION_ORDER = [
+  'stand','sit','bow','wave_left','wave_right','trot','jump','shimmy','twist',
+  'play_dead','spin','stretch','moonwalk','wiggle',
+  'gallop','high_jump','vault','backflip','handstand','side_roll_left','side_roll_right',
+  'continuous_backflip','spin_360_air','biped_walk','hurdle_jump','stair_climb'
+];
+
+function smoothstep(t) {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+}
+
+// ──────────────────────────────────────────────
+// Three.js Setup
+// ──────────────────────────────────────────────
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0f);
+scene.fog = new THREE.Fog(0x0a0a0f, 5, 12);
+
+const camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 0.1, 20);
+camera.position.set(-3, 1.5, 2);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.1, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.8;
+controls.maxDistance = 6;
+controls.update();
+
+// ──────────────────────────────────────────────
+// Lighting
+// ──────────────────────────────────────────────
+const ambient = new THREE.AmbientLight(0x444466, 0.8);
+scene.add(ambient);
+
+const key = new THREE.DirectionalLight(0xffeedd, 2.5);
+key.position.set(2, 4, 3);
+key.castShadow = true;
+key.shadow.mapSize.width = 1024;
+key.shadow.mapSize.height = 1024;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0x8888ff, 0.5);
+fill.position.set(-2, 2, -2);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight(0xffffff, 0.3);
+rim.position.set(0, -1, -3);
+scene.add(rim);
+
+// ──────────────────────────────────────────────
+// Ground
+// ──────────────────────────────────────────────
+const groundGeo = new THREE.PlaneGeometry(10, 10);
+const groundMat = new THREE.MeshStandardMaterial({
+  color: 0x22222a,
+  roughness: 0.9,
+  metalness: 0.0,
+});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.25;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Grid helper
+const grid = new THREE.GridHelper(5, 20, 0x3a3a55, 0x2a2a44);
+grid.position.y = -0.24;
+scene.add(grid);
+
+// ──────────────────────────────────────────────
+// Robot Construction — real OBJ meshes
+// ──────────────────────────────────────────────
+const MESH_FILES = [
+  'base_0','base_1','base_2','base_3','base_4',
+  'hip_0','hip_1',
+  'thigh_0','thigh_1',
+  'thigh_mirror_0','thigh_mirror_1',
+  'calf_0','calf_1',
+  'calf_mirror_0','calf_mirror_1',
+  'foot'
+];
+
+const objLoader = new OBJLoader();
+const meshCache = {};
+let loadCount = 0;
+
+function fallbackPart(name) {
+  const geo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xff4444, wireframe: true });
+  const m = new THREE.Mesh(geo, mat);
+  m.name = `fallback-${name}`;
+  return m;
+}
+
+function clonePart(name) {
+  if (meshCache[name]) {
+    const clone = meshCache[name].clone();
+    // Recursively set material on all meshes in the cloned group
+    clone.traverse(child => {
+      if (child.isMesh) {
+        child.material = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7, metalness: 0.3 });
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+    return clone;
+  }
+  const fb = fallbackPart(name);
+  fb.castShadow = true;
+  return fb;
+}
+
+function loadAllMeshes() {
+  return Promise.all(MESH_FILES.map(name =>
+    new Promise(resolve => {
+      objLoader.load(
+        `go2_assets/${name}.obj`,
+        obj => {
+          meshCache[name] = obj;
+          loadCount++;
+          document.getElementById('load-progress').textContent = `(${loadCount}/${MESH_FILES.length})`;
+          resolve();
+        },
+        undefined,
+        err => {
+          console.warn(`Failed to load go2_assets/${name}.obj, using fallback`, err);
+          loadCount++;
+          document.getElementById('load-progress').textContent = `(${loadCount}/${MESH_FILES.length})`;
+          resolve();
+        }
+      );
+    })
+  ));
+}
+
+const legDefs = [
+  { name: 'FR', hipPos: [0.1934, -0.0465, 0], hipSign: -1, side: 'right' },
+  { name: 'FL', hipPos: [0.1934, 0.0465, 0], hipSign: 1, side: 'left' },
+  { name: 'RR', hipPos: [-0.1934, -0.0465, 0], hipSign: -1, side: 'right' },
+  { name: 'RL', hipPos: [-0.1934, 0.0465, 0], hipSign: 1, side: 'left' },
+];
+
+let robotRoot = null;
+let legGroups = [];
+
+function buildRobotFromMeshes() {
+  // Z-up → Y-up conversion: rotate root -90° around X
+  robotRoot = new THREE.Group();
+  robotRoot.rotation.x = -Math.PI / 2;
+
+  // Body chassis (5 base parts, all at origin)
+  const bodyGroup = new THREE.Group();
+  ['base_0','base_1','base_2','base_3','base_4'].forEach(name => {
+    bodyGroup.add(clonePart(name));
+  });
+  robotRoot.add(bodyGroup);
+
+  // Four legs
+  legDefs.forEach(def => {
+    // hipMount at MuJoCo hip position (Z-up coords, child of rotated root)
+    const hipMount = new THREE.Group();
+    hipMount.position.set(def.hipPos[0], def.hipPos[1], def.hipPos[2]);
+
+    // hip group — abduction axis (1,0,0) in MuJoCo Z-up → rotation.x in Three.js
+    const hipGroup = new THREE.Group();
+    ['hip_0','hip_1'].forEach(name => {
+      hipGroup.add(clonePart(name));
+    });
+
+    // thigh group — offset (0, ±0.0955, 0) [+left, -right] in Z-up
+    const thighGroup = new THREE.Group();
+    const thighY = def.side === 'left' ? 0.0955 : -0.0955;
+    thighGroup.position.set(0, thighY, 0);
+
+    // thigh meshes — side-appropriate (mirror versions for right side)
+    const thighNames = def.side === 'left'
+      ? ['thigh_0','thigh_1']
+      : ['thigh_mirror_0','thigh_mirror_1'];
+    thighNames.forEach(name => {
+      thighGroup.add(clonePart(name));
+    });
+
+    // calf group — offset (0, 0, -0.213) in Z-up
+    const calfGroup = new THREE.Group();
+    calfGroup.position.set(0, 0, -0.213);
+
+    const calfNames = def.side === 'left'
+      ? ['calf_0','calf_1']
+      : ['calf_mirror_0','calf_mirror_1'];
+    calfNames.forEach(name => {
+      calfGroup.add(clonePart(name));
+    });
+
+    // foot at (0, 0, -0.213) in Z-up
+    const foot = clonePart('foot');
+    // Foot darker rubbery material
+    foot.traverse(child => {
+      if (child.isMesh) {
+        child.material = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8, metalness: 0.0 });
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+    foot.position.set(0, 0, -0.213);
+    calfGroup.add(foot);
+
+    // Build hierarchy
+    thighGroup.add(calfGroup);
+    hipGroup.add(thighGroup);
+    hipMount.add(hipGroup);
+    robotRoot.add(hipMount);
+
+    legGroups.push({
+      hipMount,
+      hipGroup,
+      thighGroup,
+      calfGroup,
+      idx: legGroups.length,
+      hipSign: def.hipSign,
+      name: def.name
+    });
+  });
+
+  // Raise body above ground
+  robotRoot.position.y = 0.25;
+  scene.add(robotRoot);
+}
+
+// ──────────────────────────────────────────────
+// Pose State & Playback
+// ──────────────────────────────────────────────
+let currentPose = [...STAND];
+let targetPose = [...STAND];
+let queue = [];
+let queueIdx = 0;
+let keyframeProgress = 0; // 0..1
+let keyframeDur = 2.0;
+let currentMotionName = 'stand';
+let isPlaying = false;
+
+function setPose(pose) {
+  if (!legGroups || legGroups.length === 0) return;
+  for (let i = 0; i < 4; i++) {
+    const hip = pose[i * 3];
+    const thigh = pose[i * 3 + 1];
+    const calf = pose[i * 3 + 2];
+    const leg = legGroups[i];
+    // MuJoCo hip axis (1,0,0) in Z-up → rotation.x after Z→Y conversion
+    leg.hipGroup.rotation.x = leg.hipSign * hip;
+    // MuJoCo thigh/calf axis (0,1,0) in Z-up → rotation.y after Z→Y conversion
+    leg.thighGroup.rotation.y = thigh;
+    leg.calfGroup.rotation.y = calf - thigh;
+  }
+}
+
+function advanceKeyframe() {
+  if (queueIdx >= queue.length) {
+    isPlaying = false;
+    queue = [];
+    queueIdx = 0;
+    document.getElementById('queue-display').textContent = '0';
+    updateActiveButton(null);
+    return;
+  }
+  const kf = queue[queueIdx];
+  targetPose = kf.pose;
+  keyframeDur = kf.dur;
+  keyframeProgress = 0;
+  document.getElementById('queue-display').textContent = `${queueIdx + 1}/${queue.length}`;
+}
+
+function playMotion(name) {
+  const data = MOTIONS[name];
+  if (!data) return;
+  currentMotionName = name;
+  document.getElementById('motion-display').textContent = name;
+  queue = data.slice();
+  queueIdx = 0;
+  currentPose = [...(legGroups.map((_, i) => {
+    const leg = legGroups[i];
+    return [leg.hipGroup.rotation.x / leg.hipSign, leg.thighGroup.rotation.y, leg.calfGroup.rotation.y + leg.thighGroup.rotation.y];
+  }).flat())];
+  updateActiveButton(name);
+  advanceKeyframe();
+  isPlaying = true;
+}
+
+function stopPlayback() {
+  isPlaying = false;
+  queue = [];
+  queueIdx = 0;
+}
+
+function updateActiveButton(name) {
+  document.querySelectorAll('.btn-motion').forEach(b => b.classList.remove('active'));
+  if (name) {
+    document.querySelectorAll(`.btn-motion[data-motion="${name}"]`).forEach(b => b.classList.add('active'));
+  }
+}
+
+// ──────────────────────────────────────────────
+// Body rotation effects for flips/spins
+// ──────────────────────────────────────────────
+let bodyRotationZ = 0;
+let bodyRotationY = 0;
+let bodyRotationTarget = 0;
+let isBodySpinning = false;
+let isBodyFlipping = false;
+let bodySpinStartTime = 0;
+let bodyFlipStartTime = 0;
+const BODY_SPIN_DUR = 0.5;
+const BODY_FLIP_DUR = 0.7;
+
+// ──────────────────────────────────────────────
+// Animation Loop
+// ──────────────────────────────────────────────
+let lastTime = 0;
+let fpsCounter = 0;
+let fpsTime = 0;
+const fpsDisplay = document.getElementById('fps-display');
+
+function animate(time) {
+  requestAnimationFrame(animate);
+
+  const dt = Math.min((time - lastTime) / 1000, 0.05);
+  lastTime = time;
+
+  // FPS
+  fpsCounter++;
+  if (time - fpsTime >= 1000) {
+    fpsDisplay.textContent = fpsCounter;
+    fpsCounter = 0;
+    fpsTime = time;
+  }
+
+  // Playback
+  if (isPlaying && queue.length > 0) {
+    keyframeProgress += dt / keyframeDur;
+    if (keyframeProgress >= 1.0) {
+      // Snap to target
+      currentPose = [...targetPose];
+      setPose(currentPose);
+      queueIdx++;
+      if (queueIdx < queue.length) {
+        advanceKeyframe();
+      } else {
+        isPlaying = false;
+        queue = [];
+        queueIdx = 0;
+        document.getElementById('queue-display').textContent = '0';
+        updateActiveButton(null);
+        // Body rotation reset
+        bodyRotationZ = 0;
+        bodyRotationY = 0;
+        if (robotRoot) {
+          robotRoot.rotation.z = 0;
+          robotRoot.rotation.y = 0;
+        }
+      }
+    } else {
+      const t = smoothstep(keyframeProgress);
+      for (let i = 0; i < 12; i++) {
+        currentPose[i] = (1 - t) * currentPose[i] + t * targetPose[i];
+      }
+      setPose(currentPose);
+    }
+  }
+
+  // Body flip/spin effects — detect motion name
+  if (!robotRoot) { controls.update(); renderer.render(scene, camera); return; }
+
+  if (currentMotionName === 'continuous_backflip' || currentMotionName === 'backflip') {
+    if (queue.length > 0 && isPlaying) {
+      const totalFlipDur = queue.reduce((s, kf) => s + kf.dur, 0);
+      const elapsed = totalFlipDur - queue.slice(queueIdx).reduce((s, kf) => s + kf.dur, 0) + keyframeProgress * keyframeDur;
+      bodyRotationZ = -Math.PI * 2 * Math.min(elapsed / totalFlipDur, 1);
+      robotRoot.rotation.z = bodyRotationZ;
+    }
+  } else if (currentMotionName === 'spin_360_air') {
+    if (queue.length > 0 && isPlaying) {
+      const totalDur = queue.reduce((s, kf) => s + kf.dur, 0);
+      const elapsed = totalDur - queue.slice(queueIdx).reduce((s, kf) => s + kf.dur, 0) + keyframeProgress * keyframeDur;
+      bodyRotationY = Math.PI * 2 * Math.min(elapsed / totalDur, 1);
+      robotRoot.rotation.y = bodyRotationY;
+    }
+  } else {
+    robotRoot.rotation.z *= 0.95;
+    robotRoot.rotation.y *= 0.95;
+    if (Math.abs(robotRoot.rotation.z) < 0.001) robotRoot.rotation.z = 0;
+    if (Math.abs(robotRoot.rotation.y) < 0.001) robotRoot.rotation.y = 0;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+// ──────────────────────────────────────────────
+// Play Sequences
+// ──────────────────────────────────────────────
+window.playMotion = playMotion;
+
+window.playExtreme5 = function() {
+  stopPlayback();
+  const extremeList = ['continuous_backflip','spin_360_air','biped_walk','hurdle_jump','stair_climb'];
+  let fullQueue = [];
+  extremeList.forEach(name => {
+    const data = MOTIONS[name];
+    if (data) {
+      data.forEach(kf => fullQueue.push(kf));
+      fullQueue.push({ pose: STAND, dur: 0.5 });
+    }
+  });
+  if (fullQueue.length === 0) return;
+  currentMotionName = 'extremes';
+  document.getElementById('motion-display').textContent = 'extreme-5';
+  queue = fullQueue;
+  queueIdx = 0;
+  currentPose = [...STAND];
+  setPose(STAND);
+  updateActiveButton(null);
+  advanceKeyframe();
+  isPlaying = true;
+};
+
+window.playAll25 = function() {
+  stopPlayback();
+  let fullQueue = [];
+  MOTION_ORDER.forEach(name => {
+    const data = MOTIONS[name];
+    if (data) {
+      data.forEach(kf => fullQueue.push(kf));
+      fullQueue.push({ pose: STAND, dur: 0.3 });
+    }
+  });
+  if (fullQueue.length === 0) return;
+  currentMotionName = 'all25';
+  document.getElementById('motion-display').textContent = 'all-25';
+  queue = fullQueue;
+  queueIdx = 0;
+  currentPose = [...STAND];
+  setPose(STAND);
+  updateActiveButton(null);
+  advanceKeyframe();
+  isPlaying = true;
+};
+
+// ──────────────────────────────────────────────
+// Build UI Buttons
+// ──────────────────────────────────────────────
+const CATEGORIES = {
+  basic: ['stand','sit','bow','wave_left','wave_right','trot','jump','shimmy','twist','play_dead','spin','stretch','moonwalk','wiggle'],
+  high: ['gallop','high_jump','vault','backflip','handstand','side_roll_left','side_roll_right'],
+  extreme: ['continuous_backflip','spin_360_air','biped_walk','hurdle_jump','stair_climb']
+};
+
+const LABEL_MAP = {
+  stand:'Stand', sit:'Sit', bow:'Bow', wave_left:'Wave L', wave_right:'Wave R',
+  trot:'Trot', jump:'Jump', shimmy:'Shimmy', twist:'Twist',
+  play_dead:'Play Dead', spin:'Spin', stretch:'Stretch', moonwalk:'Moonwalk',
+  wiggle:'Wiggle Butt',
+  gallop:'Gallop', high_jump:'High Jump', vault:'Vault', backflip:'Backflip',
+  handstand:'Handstand', side_roll_left:'Side Roll L', side_roll_right:'Side Roll R',
+  continuous_backflip:'Continuous Backflip', spin_360_air:'360° Air Spin',
+  biped_walk:'Biped Walk', hurdle_jump:'Hurdle Jump', stair_climb:'Stair Climb'
+};
+
+function buildButtons() {
+  Object.entries(CATEGORIES).forEach(([cat, names]) => {
+    const row = document.getElementById(`row-${cat}`);
+    names.forEach(name => {
+      const btn = document.createElement('button');
+      btn.className = `btn-motion ${cat}`;
+      btn.dataset.motion = name;
+      btn.textContent = LABEL_MAP[name] || name;
+      btn.onclick = () => { stopPlayback(); playMotion(name); };
+      row.appendChild(btn);
+    });
+  });
+}
+buildButtons();
+
+// ──────────────────────────────────────────────
+// Initialize — load meshes then start
+// ──────────────────────────────────────────────
+async function init() {
+  try {
+    await loadAllMeshes();
+  } catch (e) {
+    console.warn('Mesh loading error, continuing with fallbacks', e);
+  }
+  buildRobotFromMeshes();
+  // Hide loading overlay
+  const overlay = document.getElementById('loading-overlay');
+  if (overlay) overlay.style.display = 'none';
+  // Apply initial STAND pose
+  setPose(STAND);
+}
+
+// ──────────────────────────────────────────────
+// Resize
+// ──────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+// ──────────────────────────────────────────────
+// Start
+// ──────────────────────────────────────────────
+init();
+animate(0);
+</script>
+</body>
+</html>
